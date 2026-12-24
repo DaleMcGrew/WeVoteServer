@@ -17,7 +17,7 @@ from ballot.models import OFFICE, CANDIDATE, MEASURE
 from candidate.controllers import retrieve_candidate_list_for_all_prior_elections_this_year, \
     retrieve_candidate_list_for_all_upcoming_elections
 from candidate.models import CandidateManager, CandidateListManager
-from config.base import get_environment_variable
+from config.environment_variable_functions import get_environment_variable
 from election.controllers import retrieve_this_and_next_years_election_id_list, retrieve_upcoming_election_id_list
 from election.models import ElectionManager
 from exception.models import handle_record_not_found_exception
@@ -1313,7 +1313,7 @@ def voter_guide_possibility_highlights_retrieve_for_api(  # voterGuidePossibilit
     limit_to_these_last_names = []
     names_list_found = len(names_list) > 0
     if names_list_found:
-        from wevote_functions.functions import extract_last_name_from_full_name
+        from wevote_functions.functions_name import extract_last_name_from_full_name
         for one_name in names_list:
             try:
                 last_name = extract_last_name_from_full_name(one_name)

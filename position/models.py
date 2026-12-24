@@ -15,7 +15,6 @@ from django.utils.timezone import now
 from election.models import Election
 from exception.models import handle_exception, handle_record_found_more_than_one_exception,\
     handle_record_not_found_exception, handle_record_not_saved_exception, print_to_log
-from follow.models import FollowOrganizationManager, FollowOrganizationList
 from friend.models import FriendManager
 from measure.models import ContestMeasure, ContestMeasureManager
 from office.models import ContestOffice, ContestOfficeManager
@@ -142,7 +141,6 @@ class PositionEntered(models.Model):
     # It starts with "wv" then we add on a database specific identifier like "3v" (WeVoteSetting.site_unique_id_prefix)
     # then the string "pos", and then a sequential integer like "123".
     # We keep the last value in WeVoteSetting.we_vote_id_last_position_integer
-    objects = None
     we_vote_id = models.CharField(
         verbose_name="we vote permanent id", max_length=255, default=None, null=True, blank=True, unique=True)
 
@@ -272,6 +270,8 @@ class PositionEntered(models.Model):
     candidate_campaign_we_vote_id = models.CharField(
         verbose_name="we vote permanent id for the candidate", max_length=255, null=True,
         blank=True, unique=False)
+    # For crowdsourced candidates, we attach position to that temporary ID, instead of candidate_campaign_we_vote_id
+    candidate_crowdsourced_id = models.PositiveIntegerField(null=True, unique=False, db_index=True)
     # The candidate's name as passed over by Google Civic. We save this so we can match to this candidate if an import
     # doesn't include a we_vote_id we recognize.
     google_civic_candidate_name = models.CharField(verbose_name="candidate name exactly as received from google civic",
@@ -280,6 +280,8 @@ class PositionEntered(models.Model):
     # doesn't include a we_vote_id we recognize.
     google_civic_measure_title = models.CharField(verbose_name="measure title exactly as received from google civic",
                                                   max_length=255, null=True, blank=True)
+    # For crowdsourced politicians, we attach position to that temporary ID, instead of politician_we_vote_id
+    politician_crowdsourced_id = models.PositiveIntegerField(null=True, unique=False, db_index=True)
     # Useful for queries based on Politicians -- not the main table we use for ballot display though
     politician_id = models.BigIntegerField(verbose_name='', null=True, blank=True)
     politician_we_vote_id = models.CharField(
@@ -327,8 +329,7 @@ class PositionEntered(models.Model):
     # abuse_flag = models.BooleanField(default=False)
     # orig_json = models.TextField(blank=True)
 
-    def __unicode__(self):
-        return self.stance
+    objects = None
 
     class Meta:
         indexes = [
@@ -352,6 +353,9 @@ class PositionEntered(models.Model):
                 name='cand_and_election_index'),
         ]
         ordering = ('date_entered',)
+
+    def __unicode__(self):
+        return self.stance
 
     # We override the save function, so we can auto-generate we_vote_id
     def save(self, *args, **kwargs):
@@ -775,9 +779,6 @@ class PositionForFriends(models.Model):
     # abuse_flag = models.BooleanField(default=False)
     # orig_json = models.TextField(blank=True)
 
-    def __unicode__(self):
-        return self.stance
-
     class Meta:
         indexes = [
             models.Index(
@@ -800,6 +801,9 @@ class PositionForFriends(models.Model):
                 name='friends_for_org_candidate'),
         ]
         ordering = ('date_entered',)
+
+    def __unicode__(self):
+        return self.stance
 
     # We override the save function, so we can auto-generate we_vote_id
     def save(self, *args, **kwargs):
@@ -1081,6 +1085,30 @@ class PositionListManager(models.Manager):
     #         outgoing_position_list.append(one_position)
     #
     #     return outgoing_position_list
+
+    @staticmethod
+    def positions_exist_for_voter_and_politician(voter_id=0, politician_we_vote_id=''):
+        """
+        WV-2664: Does this voter already have a position (public or friends-only) for this
+        politician? Used so a heart / dislike click does not silently flip an existing Choose/Oppose.
+        Reads the primary DB, not 'readonly', to avoid replica lag right after a write.
+        """
+        if not positive_value_exists(voter_id) or not positive_value_exists(politician_we_vote_id):
+            return False
+        try:
+            return (
+                PositionEntered.objects.using('default').filter(
+                    voter_id=voter_id, politician_we_vote_id=politician_we_vote_id,
+                ).exists()
+                or PositionForFriends.objects.using('default').filter(
+                    voter_id=voter_id, politician_we_vote_id=politician_we_vote_id,
+                ).exists()
+            )
+        except Exception:
+            # WV-2664: Fail closed. This guard exists to PREVENT a heart/dislike click from silently
+            # flipping an existing position, so on an unexpected DB error assume a position exists
+            # rather than allowing the flip.
+            return True
 
     @staticmethod
     def calculate_positions_followed_by_voter(
@@ -1414,7 +1442,7 @@ class PositionListManager(models.Manager):
 
             position_query = position_on_stage_starter.objects.using('readonly').all()
             position_query = position_query.filter(candidate_campaign_we_vote_id__in=candidate_we_vote_id_list)
-            
+
             # As of Aug 2018 we are no longer using PERCENT_RATING
             # position_query = position_query.exclude(stance__iexact=PERCENT_RATING)
 
@@ -1511,9 +1539,9 @@ class PositionListManager(models.Manager):
     def remove_positions_unrelated_to_issues(positions_list, organizations_related_to_issue):
         """
         We filter the list of organizations whose we_vote_id is present in organizations_related_to_issue
-        :param positions_list: 
-        :param organizations_related_to_issue: 
-        :return: 
+        :param positions_list:
+        :param organizations_related_to_issue:
+        :return:
         """
         positions_related_to_organization = []
         for position in positions_list:
@@ -8894,7 +8922,7 @@ class PositionManager(models.Manager):
     def count_positions_for_election(google_civic_election_id, retrieve_public_positions=True):
         """
         Return count of positions for a given election
-        :param google_civic_election_id: 
+        :param google_civic_election_id:
         :param retrieve_public_positions:
         :return:
         """

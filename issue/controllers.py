@@ -2,13 +2,13 @@
 # Brought to you by We Vote. Be good.
 # -*- coding: UTF-8 -*-
 
-from .models import IssueListManager, Issue, IssueManager, MOST_LINKED_ORGANIZATIONS, OrganizationLinkToIssue
-from config.base import get_environment_variable
+from .models import IssueListManager, Issue, IssueManager, OrganizationLinkToIssue
+from config.environment_variable_functions import get_environment_variable
 from django.http import HttpResponse
 from exception.models import handle_exception
 import json
 from ballot.models import BallotReturnedManager
-from follow.models import FollowIssueList, FOLLOWING
+from follow.models import FollowIssueList
 from issue.models import OrganizationLinkToIssueList
 from position.models import ANY_STANCE, PositionListManager
 from voter.models import fetch_voter_we_vote_id_from_voter_device_link
@@ -1380,6 +1380,7 @@ def retrieve_issues_not_linked_to_organization_for_api(organization_we_vote_id):
 
 
 def retrieve_organization_preview_list(issue_we_vote_id):
+    from organization.models import Organization
     status = ''
     success = True
     issue_we_vote_id_list = [issue_we_vote_id]
@@ -1387,39 +1388,37 @@ def retrieve_organization_preview_list(issue_we_vote_id):
     organization_list = []
     organization_list_found = False
 
-    link_manager = OrganizationLinkToIssueList()
-    results = link_manager.retrieve_organization_we_vote_id_list_from_issue_we_vote_id_list(issue_we_vote_id_list)
-    if results['organization_we_vote_id_list_found']:
-        organization_we_vote_id_list = results['organization_we_vote_id_list']
-        from organization.models import Organization
-        try:
-            organization_queryset = Organization.objects.using('readonly').all()
-            organization_queryset = organization_queryset.filter(we_vote_id__in=organization_we_vote_id_list)
-            organization_queryset = organization_queryset.order_by('-twitter_followers_count')
-            organization_list = organization_queryset[:5]
+    try:
+        results = OrganizationLinkToIssue.objects.using('readonly').all()
+        results = results.filter(issue_we_vote_id__in=issue_we_vote_id_list)
+        results = results.filter(link_active=True)
+        results = results.values('organization_we_vote_id')
+        organization_queryset = Organization.objects.using('readonly').all()
+        organization_queryset = organization_queryset.filter(we_vote_id__in=results)
+        organization_queryset = organization_queryset.order_by('-twitter_followers_count')
+        organization_list = organization_queryset[:5]
+        if len(organization_list):
+            organization_list_found = True
+            status += 'ORGANIZATIONS_FOUND '
+        else:
+            status += 'NO_ORGANIZATIONS_FOUND '
+    except Exception as e:
+        status += 'retrieve_organizations_by_id_list: Unable to retrieve organizations from db. ' \
+                    '{error} [type: {error_type}]'.format(error=e, error_type=type(e))
+        success = False
 
-            if len(organization_list):
-                organization_list_found = True
-                status += 'ORGANIZATIONS_FOUND '
-            else:
-                status += 'NO_ORGANIZATIONS_FOUND '
-        except Exception as e:
-            status += 'retrieve_organizations_by_id_list: Unable to retrieve organizations from db. ' \
-                     '{error} [type: {error_type}]'.format(error=e, error_type=type(e))
-            success = False
-
-        if organization_list_found:
-            for organization in organization_list:
-                organization_dict = {
-                    'organization_name':                        organization.organization_name,
-                    'organization_we_vote_id':                  organization.we_vote_id,
-                    'twitter_description':                      organization.twitter_description,
-                    'twitter_followers_count':                  organization.twitter_followers_count,
-                    'organization_twitter_handle':              organization.organization_twitter_handle,
-                    'we_vote_hosted_profile_image_url_medium':  organization.we_vote_hosted_profile_image_url_medium,
-                    'we_vote_hosted_profile_image_url_tiny':    organization.we_vote_hosted_profile_image_url_tiny,
-                }
-                linked_organization_preview_list.append(organization_dict)
+    if organization_list_found:
+        for organization in organization_list:
+            organization_dict = {
+                'organization_name':                        organization.organization_name,
+                'organization_we_vote_id':                  organization.we_vote_id,
+                'twitter_description':                      organization.twitter_description,
+                'twitter_followers_count':                  organization.twitter_followers_count,
+                'organization_twitter_handle':              organization.organization_twitter_handle,
+                'we_vote_hosted_profile_image_url_medium':  organization.we_vote_hosted_profile_image_url_medium,
+                'we_vote_hosted_profile_image_url_tiny':    organization.we_vote_hosted_profile_image_url_tiny,
+            }
+            linked_organization_preview_list.append(organization_dict)
 
     results = {
         'success':                                  success,

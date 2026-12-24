@@ -7,18 +7,16 @@ import json
 import random
 import re
 import string
+import phonenumbers
 from math import log10
 import django.utils.html
 import requests
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
-from nameparser import HumanName
-from nameparser.config import CONSTANTS
 import wevote_functions.admin
-from config.base import get_environment_variable
+from config.environment_variable_functions import get_environment_variable
 # from wevote_functions.functions_date import DATE_FORMAT_A_DBY_HMS_GMT
-CONSTANTS.string_format = "{title} {first} {middle} \"{nickname}\" {last} {suffix}"
 
 # We don't want to include the actual constants from organization/models.py, since that can cause include conflicts
 CORPORATION = 'C'
@@ -38,6 +36,7 @@ VOTER = 'V'
 
 logger = wevote_functions.admin.get_logger(__name__)
 
+PRIMARY_SUFFIXES = {'PC', 'PD', 'PG', 'PI', 'PL', 'PR'}
 
 STATE_CODE_MAP = {
     'AK': 'Alaska',
@@ -226,6 +225,8 @@ POSITIVE_TWITTER_HANDLE_SEARCH_KEYWORDS = [
     "2022",
     "2023",
     "2024",
+    "2025",
+    "2026",
     "congress",
     "for",
     "rep",
@@ -450,14 +451,6 @@ DISTRICT_PAIR_PATTERNS_XTH = [
     ['district {district_number}', '{district_number}th district'],
     ['{district_number}th congressional district', 'district {district_number}'],
 ]
-
-MIDDLE_INITIAL_SUBSTRINGS = []
-LETTER_LIST = string.ascii_uppercase
-for letter in LETTER_LIST:
-    letter_substring = " {letter} ".format(letter=letter)
-    MIDDLE_INITIAL_SUBSTRINGS.append(letter_substring)
-    letter_substring = " {letter}. ".format(letter=letter)
-    MIDDLE_INITIAL_SUBSTRINGS.append(letter_substring)
 
 
 def add_to_list_if_positive_value_exists(value=None, incoming_list=[]):
@@ -964,14 +957,6 @@ def extract_zip_formatted_from_zip9(zip9):
     return formatted_zip_text
 
 
-# precompile when this "functions" app is loaded
-pattern_quotes = re.compile(r'"([A-Z]+)\s?""([A-Z]+)""\s?([A-Z]+)"')
-pattern_nick_in_middle = re.compile(r'(.*?)(?:[`\'])([A-Z.]+)(?:[`\'])(.*?)$')
-pattern_nick_in_middle_paren = re.compile(r'(.*?)(?:\()([A-Z]+)(?:\) )(.*?)$')
-pattern_nick_in_middle_quotes = re.compile(r'(.*?)(?:[`\"])([A-Z.]+)(?:[`\"])(.*?)$')
-pattern_nick_at_end = re.compile(r'(.*?)\s+(.*?)\s+\((.*?)\)$')
-
-
 def display_city_with_correct_capitalization(original_city):
     if original_city is not None and not callable(original_city):
         city = str(original_city)
@@ -991,63 +976,6 @@ def display_city_with_correct_capitalization(original_city):
 
         return city
     return original_city
-
-
-def display_full_name_with_correct_capitalization(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        try:
-            # Special case for nicknames from Google civic ... "MARY ""MELL"" FLYNN"
-            nick = pattern_quotes.search(full_name)
-            if nick and len(nick.groups()) == 3:
-                return_string = nick.group(1).title() + ' "' + nick.group(2).title() + '" ' + nick.group(3).title()
-                return return_string.replace("  ", " ")
-            # Special case for nicknames from Google civic ...
-            # BEATRICE `BEA` E. GUNN PHILLIPS  ...  CARLOS 'CHUCK' TAYLOR   ...  CAROL 'C.J.' KEAVNEY
-            nick2 = pattern_nick_in_middle.search(full_name)
-            if nick2 and len(nick2.groups()) == 3:
-                return_string = nick2.group(1).title() + ' "' + nick2.group(2).title() + '" ' + nick2.group(3).title()
-                return return_string.replace("  ", " ")
-            # Special case for nicknames from Google civic ...  LORRAINE (LORI) GEITTMANN
-            nick3 = pattern_nick_in_middle_paren.search(full_name)
-            if nick3 and len(nick3.groups()) == 3:
-                return_string = nick3.group(1).title() + ' "' + nick3.group(2).title() + '" ' + nick3.group(3).title()
-                return return_string.replace("  ", " ")
-            # Special case for nicknames with correct nickname quotes ...  LORRAINE "LORI" GEITTMANN
-            nick3 = pattern_nick_in_middle_quotes.search(full_name)
-            if nick3 and len(nick3.groups()) == 3:
-                return_string = nick3.group(1).title() + ' "' + nick3.group(2).title() + '" ' + nick3.group(3).title()
-                return return_string.replace("  ", " ")
-
-            # Special case for nicknames from Google civic ...  ISRAEL RODRIGUEZ (IROD)
-            # This will not work for someone with a middle name, wouldn't know where to put the nickname
-            nick4 = pattern_nick_at_end.search(full_name)
-            if nick4 and len(nick4.groups()) == 3 and nick4.group(3) != "WITHDRAWN":
-                return_string = nick4.group(1).title() + ' "' + nick4.group(3).title() + '" ' + nick4.group(2).title()
-                return return_string.replace("  ", " ")
-        except Exception as e:
-            logger.error('Parsing/regex error in display_full_name_with_correct_capitalization: ', e)
-        pattern = r'^([A-Z]\.[A-Z]\.).*?'
-        cap = re.search(pattern, full_name)
-        full_name_parsed = HumanName(full_name)
-        full_name_parsed.capitalize()
-        full_name_str = str(full_name_parsed)
-        if cap is not None:             # Handle "A.J. BRADY" so it is not "A.j. Brady"
-            full_name_str = full_name_str.replace(full_name_str[0:4], cap.group(), 1)
-
-        if " del " in full_name_str:  # Handle "EVE FRANCES DEL CASTELLO" so it is not " => "Eve Frances del Castello"
-            full_name_str = full_name_str.replace(' del ', ' Del ')
-
-        full_name_str = full_name_str.replace("  ", " ")
-
-        return full_name_str
-    return ""
 
 
 def convert_district_scope_to_ballotpedia_race_office_level(district_scope):
@@ -1124,96 +1052,6 @@ def extract_email_addresses_from_string(incoming_string):
     return list_of_emails
 
 
-def extract_title_from_full_name(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        full_name_parsed = HumanName(full_name)
-        title = full_name_parsed.title
-        return title
-    return ""
-
-
-def extract_first_name_from_full_name(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        full_name_parsed = HumanName(full_name)
-        first_name = full_name_parsed.first
-        return first_name
-    return ""
-
-
-def extract_middle_name_from_full_name(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        full_name_parsed = HumanName(full_name)
-        middle_name = full_name_parsed.middle
-        return middle_name
-    return ""
-
-
-def extract_last_name_from_full_name(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        full_name_parsed = HumanName(full_name)
-        last_name = full_name_parsed.last
-        return last_name
-    return ""
-
-
-def extract_suffix_from_full_name(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        full_name_parsed = HumanName(full_name)
-        suffix = full_name_parsed.suffix
-        return suffix
-    return ""
-
-
-def extract_nickname_from_full_name(full_name):
-    """
-    See documentation here: https://github.com/derek73/python-nameparser
-    :param full_name:
-    :return:
-    """
-    if full_name is not None and not callable(full_name):
-        full_name = str(full_name)
-        full_name.strip()
-        full_name_parsed = HumanName(full_name)
-        nickname = full_name_parsed.nickname
-        return nickname
-    return ""
-
-
 def extract_vote_usa_measure_id(raw_vote_usa_measure_id):
     return extract_vote_usa_office_id(raw_vote_usa_measure_id)
 
@@ -1221,11 +1059,13 @@ def extract_vote_usa_measure_id(raw_vote_usa_measure_id):
 def extract_vote_usa_office_id(raw_vote_usa_office_id):
     if positive_value_exists(raw_vote_usa_office_id):
         raw_vote_usa_office_id = raw_vote_usa_office_id.strip()
+        if len(raw_vote_usa_office_id) >= 2 and raw_vote_usa_office_id[0] == "'" and raw_vote_usa_office_id[-1] == "'":
+            raw_vote_usa_office_id = raw_vote_usa_office_id[1:-1]
         if '|' in raw_vote_usa_office_id:
             parts = raw_vote_usa_office_id.split("|")
             vote_usa_office_id = parts[1]
         elif '}' in raw_vote_usa_office_id:
-            # A typo has been found in incoming data from Vote USA
+            # A typo has been found in incoming data from Vote-USA
             parts = raw_vote_usa_office_id.split("}")
             vote_usa_office_id = parts[1]
         else:
@@ -1235,7 +1075,43 @@ def extract_vote_usa_office_id(raw_vote_usa_office_id):
         return ''
 
 
+def extract_vote_usa_office_id_with_suffix(raw_vote_usa_office_id):
+    if positive_value_exists(raw_vote_usa_office_id):
+        raw_vote_usa_office_id = raw_vote_usa_office_id.strip()
+        if '|' in raw_vote_usa_office_id:
+            parts = raw_vote_usa_office_id.split("|")
+            vote_usa_office_id = parts[1]
+            chunk_with_election_type = parts[0]
+            # If chunk_with_election_type has any of the values in PRIMARY_SUFFIXES as the last two characters,
+            # capture them in suffix
+            suffix = chunk_with_election_type[-2:] if chunk_with_election_type[-2:] in PRIMARY_SUFFIXES else ''
+            if suffix:
+                vote_usa_office_id += '|' + suffix
+        elif '}' in raw_vote_usa_office_id:
+            # A typo has been found in incoming data from Vote-USA
+            parts = raw_vote_usa_office_id.split("}")
+            vote_usa_office_id = parts[1]
+            chunk_with_election_type = parts[0]
+            # If chunk_with_election_type has any of the values in PRIMARY_SUFFIXES as the last two characters,
+            # capture them in suffix
+            suffix = chunk_with_election_type[-2:] if chunk_with_election_type[-2:] in PRIMARY_SUFFIXES else ''
+            if suffix:
+                vote_usa_office_id += '|' + suffix
+        else:
+            vote_usa_office_id = raw_vote_usa_office_id
+        return vote_usa_office_id
+    else:
+        return ''
+
+
 def augment_vote_usa_office_id(vote_usa_office_id, primary_party=''):
+    """
+    Appends a party suffix to a VoteUSA office ID (as extracted by extract_vote_usa_office_id)
+    for primary elections. Accepts the full party name (e.g. 'Democratic Party', 'Republican Party').
+    For general elections, special elections, and runoffs, returns the ID unchanged.
+    Valid primary parties: Conservative Party, Democratic Party, Green Party,
+    Independent Party, Libertarian Party, Republican Party.
+    """
     if positive_value_exists(primary_party):
         primary_party_suffix = ""
         if primary_party.lower() == 'conservative party':
@@ -1252,6 +1128,18 @@ def augment_vote_usa_office_id(vote_usa_office_id, primary_party=''):
             primary_party_suffix = 'PR'
         if positive_value_exists(primary_party_suffix):
             return vote_usa_office_id + '|' + primary_party_suffix
+    return vote_usa_office_id
+
+
+def augment_vote_usa_office_id_with_suffix(vote_usa_office_id, primary_party_suffix=''):
+    """
+    Appends a party suffix to a VoteUSA office ID (as extracted by extract_vote_usa_office_id)
+    for primary elections. Accepts the 2-letter suffix directly (e.g. 'PD', 'PR').
+    For general elections, special elections, and runoffs, returns the ID unchanged.
+    Valid primary suffixes: PC, PD, PG, PI, PL, PR.
+    """
+    if primary_party_suffix in PRIMARY_SUFFIXES:
+        return vote_usa_office_id + '|' + primary_party_suffix
     return vote_usa_office_id
 
 
@@ -1653,6 +1541,30 @@ def set_voter_api_device_id(request, response, voter_api_device_id):
 def delete_voter_api_device_id_cookie(response):
     delete_cookie(response, 'voter_api_device_id')
 
+def set_redirect_url(response, redirect_url):
+    """
+    Set the redirect URL cookie.
+    :param response: HttpResponse object
+    :param redirect_url: URL to redirect to
+    """
+    set_cookie(response, 'redirect_url', redirect_url, days_expire=1)
+
+def get_redirect_url(request):
+    """
+    Get the redirect URL cookie.
+    :param request: HttpRequest object
+    :return: URL to redirect to
+    """
+    if hasattr(request, 'COOKIES'):
+        return request.COOKIES.get('redirect_url', '')
+    return ''
+
+def delete_redirect_url(response):
+    """
+    Delete the redirect URL cookie.
+    :param response: HttpResponse object
+    """
+    delete_cookie(response, 'redirect_url')
 
 def generate_random_string(
         string_length=88,
@@ -1823,6 +1735,42 @@ def generate_bluesky_url(input_value):
         # If it doesn't match expected patterns, return an empty string
         return ''
 
+def normalize_generic_url_for_comparison(input_value):
+    if not input_value:
+        return ''
+
+    # Remove leading/trailing whitespace and convert to lowercase
+    input_value = input_value.strip().lower()
+
+    # strip http:// or https://
+    input_value = input_value.replace('http://', '').replace('https://', '')
+
+    # strip www.
+    input_value = input_value.replace('www.', '')
+
+    # Remove question mark and everything after question mark, IFF there is a question mark
+    if '?' in input_value:
+        input_value = input_value.split('?')[0]
+
+    # Remove trailing slash
+    input_value = input_value.rstrip('/')
+
+    return input_value
+
+def normalize_facebook_for_comparison(input_value):
+    if not input_value:
+        return ''
+
+    input_value = normalize_generic_url_for_comparison(input_value)
+
+    return input_value
+
+def normalize_instagram_for_comparison(input_value):
+    if not input_value:
+        return ''
+
+    return extract_instagram_handle_from_text_string(input_value)
+
 def normalize_threads_handle(input_value):
     if not input_value:
         return ''
@@ -1921,154 +1869,6 @@ def process_request_from_master(request, message_text, get_url, get_params):
     return import_results, structured_json
 
 
-def add_period_to_middle_name_initial(name):
-    modified_name = name.replace(' A ', ' A. ')
-    modified_name = modified_name.replace(' B ', ' B. ')
-    modified_name = modified_name.replace(' C ', ' C. ')
-    modified_name = modified_name.replace(' D ', ' D. ')
-    modified_name = modified_name.replace(' E ', ' E. ')
-    modified_name = modified_name.replace(' F ', ' F. ')
-    modified_name = modified_name.replace(' G ', ' G. ')
-    modified_name = modified_name.replace(' H ', ' H. ')
-    modified_name = modified_name.replace(' I ', ' I. ')
-    modified_name = modified_name.replace(' J ', ' J. ')
-    modified_name = modified_name.replace(' K ', ' K. ')
-    modified_name = modified_name.replace(' L ', ' L. ')
-    modified_name = modified_name.replace(' M ', ' M. ')
-    modified_name = modified_name.replace(' N ', ' N. ')
-    modified_name = modified_name.replace(' O ', ' O. ')
-    modified_name = modified_name.replace(' P ', ' P. ')
-    modified_name = modified_name.replace(' Q ', ' Q. ')
-    modified_name = modified_name.replace(' R ', ' R. ')
-    modified_name = modified_name.replace(' S ', ' S. ')
-    modified_name = modified_name.replace(' T ', ' T. ')
-    modified_name = modified_name.replace(' U ', ' U. ')
-    modified_name = modified_name.replace(' V ', ' V. ')
-    modified_name = modified_name.replace(' W ', ' W. ')
-    modified_name = modified_name.replace(' X ', ' X. ')
-    modified_name = modified_name.replace(' Y ', ' Y. ')
-    modified_name = modified_name.replace(' Z ', ' Z. ')
-    if len(name) != len(modified_name):
-        name_changed = True
-    else:
-        name_changed = False
-    results = {
-        'status': "ADD_PERIOD_TO_MIDDLE_NAME_INITIAL ",
-        'success': True,
-        'incoming_name': name,
-        'modified_name': modified_name,
-        'name_changed': name_changed,
-    }
-    return results
-
-
-def remove_middle_initial_from_name(name):
-    modified_name = name
-    uppercase_a_through_z = list(string.ascii_uppercase)
-    for middle_initial in uppercase_a_through_z:
-        modified_name = modified_name.replace(" {middle_initial} ".format(middle_initial=middle_initial), ' ')
-        modified_name = modified_name.replace(" {middle_initial}. ".format(middle_initial=middle_initial), ' ')
-    if len(name) != len(modified_name):
-        name_changed = True
-    else:
-        name_changed = False
-    results = {
-        'status': "REMOVE_MIDDLE_INITIAL ",
-        'success': True,
-        'incoming_name': name,
-        'modified_name': modified_name,
-        'name_changed': name_changed,
-    }
-    return results
-
-
-def remove_period_from_middle_name_initial(name):
-    modified_name = name.replace(' A. ', ' A ')
-    modified_name = modified_name.replace(' B. ', ' B ')
-    modified_name = modified_name.replace(' C. ', ' C ')
-    modified_name = modified_name.replace(' D. ', ' D ')
-    modified_name = modified_name.replace(' E. ', ' E ')
-    modified_name = modified_name.replace(' F. ', ' F ')
-    modified_name = modified_name.replace(' G. ', ' G ')
-    modified_name = modified_name.replace(' H. ', ' H ')
-    modified_name = modified_name.replace(' I. ', ' I ')
-    modified_name = modified_name.replace(' J. ', ' J ')
-    modified_name = modified_name.replace(' K. ', ' K ')
-    modified_name = modified_name.replace(' L. ', ' L ')
-    modified_name = modified_name.replace(' M. ', ' M ')
-    modified_name = modified_name.replace(' N. ', ' N ')
-    modified_name = modified_name.replace(' O. ', ' O ')
-    modified_name = modified_name.replace(' P. ', ' P ')
-    modified_name = modified_name.replace(' Q. ', ' Q ')
-    modified_name = modified_name.replace(' R. ', ' R ')
-    modified_name = modified_name.replace(' S. ', ' S ')
-    modified_name = modified_name.replace(' T. ', ' T ')
-    modified_name = modified_name.replace(' U. ', ' U ')
-    modified_name = modified_name.replace(' V. ', ' V ')
-    modified_name = modified_name.replace(' W. ', ' W ')
-    modified_name = modified_name.replace(' X. ', ' X ')
-    modified_name = modified_name.replace(' Y. ', ' Y ')
-    modified_name = modified_name.replace(' Z. ', ' Z ')
-    if len(name) != len(modified_name):
-        name_changed = True
-    else:
-        name_changed = False
-    results = {
-        'status': "REMOVE_PERIOD_FROM_MIDDLE_NAME_INITIAL ",
-        'success': True,
-        'incoming_name': name,
-        'modified_name': modified_name,
-        'name_changed': name_changed,
-    }
-    return results
-
-
-def add_period_to_name_prefix_and_suffix(name):
-    modified_name = name.replace(', JR', ' JR.')
-    modified_name = modified_name.replace(' JR', ' JR.')
-    modified_name = modified_name.replace(', Jr', ' Jr.')
-    modified_name = modified_name.replace(' Jr', ' Jr.')
-    modified_name = modified_name.replace(', SR', ' SR.')
-    modified_name = modified_name.replace(' SR', ' SR.')
-    modified_name = modified_name.replace(', Sr', ' Sr.')
-    modified_name = modified_name.replace(' Sr', ' Sr.')
-    if len(name) != len(modified_name):
-        name_changed = True
-    else:
-        name_changed = False
-    results = {
-        'status': "ADD_PERIOD_TO_NAME_PREFIX_OR_SUFFIX ",
-        'success': True,
-        'incoming_name': name,
-        'modified_name': modified_name,
-        'name_changed': name_changed,
-    }
-    return results
-
-
-def remove_period_from_name_prefix_and_suffix(name):
-    modified_name = name.replace(', JR. ', '  JR')
-    modified_name = modified_name.replace(' JR.', ' JR')
-    modified_name = modified_name.replace(', Jr.', ' Jr')
-    modified_name = modified_name.replace(' Jr.', ' Jr')
-    modified_name = modified_name.replace(', SR.', ' SR')
-    modified_name = modified_name.replace(' SR.', ' SR')
-    modified_name = modified_name.replace(', Sr.', ' Sr')
-    modified_name = modified_name.replace(' Sr.', ' Sr')
-    if len(name) != len(modified_name):
-        name_changed = True
-    else:
-        name_changed = False
-    results = {
-        'status': "REMOVE_PERIOD_FROM_NAME_PREFIX_OR_SUFFIX ",
-        'success': True,
-        'incoming_name': name,
-        'modified_name': modified_name,
-        'name_changed': name_changed,
-    }
-    return results
-
-
 def return_first_x_words(original_string, number_of_words_to_return, include_ellipses=False):
     # Mimics returnFirstXWords in WebApp and Campaigns site
     if not original_string:
@@ -2120,4 +1920,38 @@ def strip_html_tags(value):
 def server_is_source_of_truth():
     # If 'SERVER_IS_SOURCE_OF_TRUTH' is not False
     # then the default value has been modified in the environment_variables.json file.
-    return get_environment_variable('SERVER_IS_SOURCE_OF_TRUTH') is not False
+    return positive_value_exists(get_environment_variable('SERVER_IS_SOURCE_OF_TRUTH'))
+
+def normalize_sms_phone_number_for_voter_update(phone_number):
+    status = ""
+    normalized_sms_phone_number = ""
+
+    if not positive_value_exists(phone_number):
+        return {
+            'success': False,
+            'status': "PHONE_NUMBER_MISSING ",
+            'normalized_sms_phone_number': '',
+        }
+
+    try:
+        parsed_sms_phone_number = phonenumbers.parse(phone_number, "US")
+        if phonenumbers.is_valid_number(parsed_sms_phone_number):
+            normalized_sms_phone_number = phonenumbers.format_number(
+                parsed_sms_phone_number,
+                phonenumbers.PhoneNumberFormat.INTERNATIONAL,
+            )
+            status += "PHONE_NUMBER_NORMALIZED "
+            success = True
+        else:
+            status += "PHONE_NUMBER_NOT_VALID "
+            success = False
+    except Exception as e:
+        status += "PHONE_NUMBER_NORMALIZATION_FAILED: " + str(e) + " "
+        success = False
+
+    return {
+        'success': success,
+        'status': status,
+        'normalized_sms_phone_number': normalized_sms_phone_number,
+    }
+

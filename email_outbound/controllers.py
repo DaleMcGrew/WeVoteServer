@@ -7,13 +7,13 @@ import json
 import requests
 
 import wevote_functions.admin
-from config.base import get_environment_variable
+from config.environment_variable_functions import get_environment_variable
 from exception.models import handle_exception
 from organization.controllers import transform_web_app_url
 from organization.models import OrganizationManager, INDIVIDUAL
 from voter.models import VoterContactEmail, VoterDeviceLinkManager, VoterManager
-from wevote_functions.functions import extract_first_name_from_full_name, extract_last_name_from_full_name, \
-    is_voter_device_id_valid, positive_value_exists
+from wevote_functions.functions import is_voter_device_id_valid, positive_value_exists
+from wevote_functions.functions_name import extract_first_name_from_full_name, extract_last_name_from_full_name
 from wevote_functions.validate_email import validate_email
 from .functions import merge_message_content_with_template
 from .models import EmailAddress, EmailManager, EmailOutboundDescription, EmailScheduled, \
